@@ -67,6 +67,13 @@ details{margin:10px 0;padding:10px;border:1px solid var(--bd);border-radius:10px
 .l .co{color:var(--sd)}.d .co{color:var(--sl)}
 .ib.on{color:var(--acc);border-color:var(--acc)}
 .ln.ed{border-color:var(--acc)}
+#board{position:relative}
+.arr{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#rv{position:fixed;inset:0;z-index:60;background:var(--bg);overflow:auto;padding:12px;padding-top:calc(12px + env(safe-area-inset-top,0px))}
+#rv .in{max-width:760px;margin:0 auto;padding-bottom:100px}
+#rv .cf{border:1px solid var(--bd);border-radius:12px;padding:10px;margin:10px 0;background:var(--card)}
+#rv .cl{font-size:14px;margin:6px 0;word-break:break-word}
+#rv .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--bd);display:flex;gap:6px;justify-content:center}
 </style>
 </head>
 <body>
@@ -96,8 +103,8 @@ details{margin:10px 0;padding:10px;border:1px solid var(--bd);border-radius:10px
     <summary>PGN importieren · Backup</summary>
     <div class="row"><input id="lu" placeholder="Lichess-Studien-Link einfügen"><button class="pri" style="flex:0 0 90px" onclick="importLichess()">Laden</button></div>
     <div class="row"><textarea id="pg" rows="5" placeholder="PGN hier einfügen …"></textarea></div>
-    <div class="row"><input id="mx" type="number" min="2" max="60" value="16" aria-label="Maximale Halbzüge pro Linie"><button class="pri" onclick="importPGN()">Importieren</button></div>
-    <p class="mut">Die Zahl ist die maximale Länge pro Linie in Halbzügen (16 = 8 Züge). Mehrere Partien in einer Datei sind möglich.</p>
+    <div class="row"><input id="mx" type="number" min="2" max="200" placeholder="Länge: alle" aria-label="Maximale Halbzüge pro Linie, leer = alle"><button class="pri" onclick="importPGN()">Importieren</button></div>
+    <p class="mut">Mehrere Kapitel in einer Datei werden als eigene Varianten angelegt (Gruppe = Dateiname). Das Feld begrenzt die Linienlänge in Halbzügen, leer = alle Züge.</p>
     <div class="row"><input type="file" accept=".pgn,.txt,.json" onchange="readFile(this)"></div>
     <div class="row"><button onclick="exportJSON()">Backup herunterladen (.json)</button></div>
     <p class="mut">Eine .json-Backup-Datei kannst du über das Dateifeld wiederherstellen, z. B. auf einem anderen Gerät.</p>
@@ -193,7 +200,7 @@ function snd(m){
 }
 /* ---------- Brett ---------- */
 const G=new Chess();
-let mode='build',flip=false,selSq=null,T=null,lock=false,delArm=false,timer=null,redo=[],nc='w',clip=[],editIdx=null;
+let mode='build',flip=false,selSq=null,T=null,lock=false,delArm=false,timer=null,redo=[],nc='w',clip=[],editIdx=null,tview=[],arrows=null,RV=null;
 const grp=o=>{const i=o.name.indexOf(' / ');return i>0?o.name.slice(0,i).trim():''};
 const sub=o=>{const i=o.name.indexOf(' / ');return i>0?o.name.slice(i+3).trim():o.name};
 const op=()=>{const v=String(S.sel);return v.startsWith('g:')?S.openings.find(o=>grp(o)===v.slice(2)):S.openings.find(o=>o.id===S.sel)};
@@ -210,13 +217,25 @@ function drawBoard(hl){
     if(hl&&hl.includes(sq))k+=' hint';
     h+='<div class="'+k+'" data-sq="'+sq+'">'+(p?'<span class="p '+p.color+'">'+PC[p.type]+'</span>':'')+(tg.includes(sq)?'<i class="dot"></i>':'')+(c===0?'<b class="co t">'+(8-rr)+'</b>':'')+(r===7?'<b class="co b">'+'abcdefgh'[cc]+'</b>':'')+'</div>';
   }
-  $('#board').innerHTML=h;
+  $('#board').innerHTML=h+arrowSvg();
+}
+function arrowSvg(){
+  if(!arrows)return '';
+  const col={G:'#15a34a',R:'#dc2626',Y:'#eab308',B:'#2563eb'};
+  const P=q=>{const f='abcdefgh'.indexOf(q[0]),rr=8-(+q[1]);return [(flip?7-f:f)+.5,(flip?7-rr:rr)+.5]};
+  let h='';
+  (arrows.q||[]).forEach(z=>{const [x,y]=P(z.q);h+='<circle cx="'+x+'" cy="'+y+'" r=".44" fill="none" stroke="'+col[z.c]+'" stroke-width=".09" opacity=".85"/>'});
+  (arrows.a||[]).forEach(z=>{
+    const [x1,y1]=P(z.f),[x2,y2]=P(z.t),L=Math.hypot(x2-x1,y2-y1)||1,ux=(x2-x1)/L,uy=(y2-y1)/L,ex=x2-ux*.32,ey=y2-uy*.32;
+    h+='<g opacity=".8" fill="'+col[z.c]+'" stroke="'+col[z.c]+'"><line x1="'+x1+'" y1="'+y1+'" x2="'+ex+'" y2="'+ey+'" stroke-width=".16" stroke-linecap="round"/><polygon stroke="none" points="'+x2+','+y2+' '+(ex-uy*.2)+','+(ey+ux*.2)+' '+(ex+uy*.2)+','+(ey-ux*.2)+'"/></g>';
+  });
+  return '<svg class="arr" viewBox="0 0 8 8">'+h+'</svg>';
 }
 let drag=null,dragged=false;
 $('#board').onclick=e=>{if(dragged)return;const s=e.target.closest('[data-sq]');if(s)tap(s.dataset.sq)};
 $('#board').addEventListener('pointerdown',e=>{
   if(lock||(e.pointerType==='mouse'&&e.button!==0))return;
-  if(mode==='train'&&!(T&&T.cur))return;
+  if(mode==='train'&&(!(T&&T.cur)||tview.length))return;
   const s=e.target.closest('[data-sq]');if(!s)return;
   const p=G.get(s.dataset.sq);
   if(!p||p.color!==G.turn()||!(mode==='build'||p.color===T.color))return;
@@ -251,7 +270,7 @@ $('#board').addEventListener('pointercancel',e=>endDrag(e,true));
 
 function tap(sq){
   if(lock)return;
-  if(mode==='train'&&!(T&&T.cur))return;
+  if(mode==='train'&&(!(T&&T.cur)||tview.length))return;
   if(selSq){
     const m=G.moves({square:selSq,verbose:true}).find(x=>x.to===sq);
     if(m){selSq=null;return play(m)}
@@ -273,12 +292,19 @@ function togOpeningColor(){
   say('„'+esc(o.name)+'“ wird jetzt mit '+(o.color==='w'?'Weiss':'Schwarz')+' trainiert.','good');
 }
 function togColor(b){nc=nc==='w'?'b':'w';b.innerHTML=colDot()}
-function stepBack(){const m=G.undo();if(m)redo.push(m.san);selSq=null;drawBoard();buildMsg()}
-function stepFwd(){if(redo.length){snd(G.move(redo.pop()));selSq=null;drawBoard();buildMsg()}}
-function stepStart(){let m;while((m=G.undo()))redo.push(m.san);selSq=null;drawBoard();buildMsg()}
-function stepEnd(){while(redo.length)G.move(redo.pop());selSq=null;drawBoard();buildMsg()}
+const stk=()=>mode==='train'?tview:redo;
+function refresh(){
+  selSq=null;drawBoard();
+  if(mode==='build')buildMsg();
+  else say(tview.length?'Ansicht der bisherigen Züge. Mit → oder ↑ geht es zurück zum Spiel.':'');
+}
+function stepBack(){const m=G.undo();if(m)stk().push(m.san);refresh()}
+function stepFwd(){const q=stk();if(q.length){snd(G.move(q.pop()));refresh()}}
+function stepStart(){let m;while((m=G.undo()))stk().push(m.san);refresh()}
+function stepEnd(){const q=stk();while(q.length)G.move(q.pop());refresh()}
 /* ---------- Bewertungsleiste (Stockfish im Browser) ---------- */
-let evCp=0,evMt=null,sf=null,sfBusy=false,sfPend=null,sfFen=null,sfOk=false,sfDead=false,evWait=true;
+let evCp=0,evMt=null,sf=null,sfBusy=false,sfPend=null,sfFen=null,sfOk=false,sfDead=false,evWait=true,evSrc='',evFen='',evTok=0;
+const evCache={};
 function sfStart(){
   if(sfDead)return;
   try{
@@ -293,31 +319,53 @@ function sfMsg(l){
   if(l==='uciok')sf.postMessage('isready');
   else if(l==='readyok'){sfOk=true;if(sfPend)sfGo()}
   else if(l.startsWith('bestmove')){sfBusy=false;if(sfPend)sfGo()}
-  else if(l.startsWith('info')&&sfFen&&!sfPend){
+  else if(l.startsWith('info')&&sfFen&&!sfPend&&sfFen===evFen){
     const d=+((l.match(/ depth (\d+)/)||[])[1]||0);
     if(d<8||/lowerbound|upperbound/.test(l))return;   // flache/ungenaue Werte ignorieren
     const m=l.match(/score (cp|mate) (-?\d+)/);if(!m)return;
-    evWait=false;
+    evWait=false;evSrc='Stockfish im Browser, Tiefe '+d;
     const v=+m[2]*(sfFen.split(' ')[1]==='b'?-1:1);   // immer aus Sicht von Weiss
     if(m[1]==='cp'){evCp=v;evMt=null}else evMt=v;
     evDraw();
   }
 }
 function sfGo(){sfFen=sfPend;sfPend=null;sfBusy=true;sf.postMessage('position fen '+sfFen);sf.postMessage('go depth 12')}
-function evalPos(){
-  if(mode!=='build')return;
-  if(G.game_over()){
-    const mate=G.in_checkmate();evMt=null;evCp=mate?(G.turn()==='b'?4000:-4000):0;
-    return evDraw(mate?(evCp>0?'1-0':'0-1'):'½');
-  }
-  evWait=true;evDraw();
+async function cloudEval(fen){
+  if(evCache[fen]!==undefined)return evCache[fen];
+  try{
+    const r=await fetch('https://lichess.org/api/cloud-eval?multiPv=1&fen='+encodeURIComponent(fen));
+    if(r.status===404)return evCache[fen]=null;      // Stellung nicht in der Datenbank
+    if(!r.ok)return null;                            // z. B. zu viele Anfragen: nicht merken
+    const d=await r.json(),p=d.pvs&&d.pvs[0];
+    return evCache[fen]=p?{cp:p.cp,mate:p.mate,depth:d.depth}:null;
+  }catch(e){return null}
+}
+function localEval(fen){
   if(!sf)sfStart();
   if(!sf)return;
-  sfPend=G.fen();
+  sfPend=fen;
   if(sfOk){if(sfBusy)sf.postMessage('stop');else sfGo()}
 }
+async function evalPos(){
+  if(mode!=='build')return;
+  if(G.game_over()){
+    evTok++;const mate=G.in_checkmate();evMt=null;evCp=mate?(G.turn()==='b'?4000:-4000):0;
+    return evDraw(mate?(evCp>0?'1-0':'0-1'):'½');
+  }
+  const fen=G.fen(),tok=++evTok;
+  evFen=fen;evWait=true;evSrc='';evDraw();
+  await new Promise(r=>setTimeout(r,150));          // bei schnellen Zügen nicht jede Stellung abfragen
+  if(tok!==evTok)return;
+  const c=await cloudEval(fen);
+  if(tok!==evTok)return;
+  if(c){                                            // Lichess-Werte sind immer aus Sicht von Weiss
+    evMt=c.mate!=null?c.mate:null;if(c.mate==null)evCp=c.cp;
+    evWait=false;evSrc='Lichess-Datenbank, Tiefe '+c.depth;return evDraw();
+  }
+  localEval(fen);
+}
 function evDraw(txt){
-  const bar=$('#ev'),i=bar.children[0],t=bar.children[1];
+  const bar=$('#ev'),i=bar.children[0],t=bar.children[1];bar.title=evSrc;
   const pct=evMt!==null?(evMt>0?100:0):50+50*(2/(1+Math.exp(-0.00368208*evCp))-1);
   i.style.height=pct+'%';
   i.style.bottom=flip?'auto':'0';i.style.top=flip?'0':'auto';
@@ -327,14 +375,21 @@ function evDraw(txt){
   t.textContent=txt!==undefined?txt:sfDead?'–':evWait?'…':evMt!==null?'M'+Math.abs(evMt):(evCp>=0?'+':'−')+Math.abs(evCp/100).toFixed(1);
 }
 /* ---------- Aufbauen ---------- */
-function buildMsg(){const h=G.history();say(h.length?esc(fmt(h)):'Spiele Züge für beide Seiten und speichere die Linie.');evalPos()}
+function buildMsg(){
+  const h=G.history(),o=op(),n=o&&o.notes&&o.notes[h.join(' ')];
+  arrows=n&&(n.a||n.q)?{a:n.a||[],q:n.q||[]}:null;
+  say((h.length?esc(fmt(h)):'Spiele Züge für beide Seiten und speichere die Linie.')+(n&&n.t?'<br><i>'+esc(n.t)+'</i>':''));
+  drawBoard();evalPos();
+}
 function saveLine(){
   const o=op(),h=G.history();
   if(!o)return say('Lege zuerst eine Eröffnung an.','bad');
   if(!h.length)return say('Spiele zuerst ein paar Züge.','bad');
-  if(o.lines.some(l=>l.moves.join(' ')===h.join(' ')))return say('Diese Linie ist schon gespeichert.','bad');
-  o.lines.push({moves:h});store();ui();
-  say('Gespeichert ✓ Mach ein paar Züge rückgängig und spiele etwas anderes, um einen weiteren Zweig zu speichern.','good');
+  if(o.lines.some(l=>pre(h,l.moves)))return say('Diese Linie ist schon gespeichert (oder Teil einer längeren).','bad');
+  const c=conflictOf(o,h);
+  RV={pend:c?[]:[{o,line:h}],confl:c?[{o,old:c,line:h,pick:'new'}]:[],plan:[],keep:true};
+  if(c)rvOpen();
+  else{commit();say('Gespeichert ✓ Mach ein paar Züge rückgängig und spiele etwas anderes, um einen weiteren Zweig zu speichern.','good')}
 }
 function addOpening(){
   const n=$('#nn').value.trim().replace(/\s*\/\s*/,' / ');if(!n)return;
@@ -369,22 +424,40 @@ function delOpening(){
 function resetBoard(){G.reset();redo=[];editIdx=null;selSq=null;flip=op()?op().color==='b':false;drawBoard();if(mode==='build')buildMsg()}
 
 /* ---------- PGN-Import & Backup ---------- */
-function linesOf(chunk){
-  const s=chunk.replace(/^\s*\[.*\]\s*$/gm,' ').replace(/\{[^}]*\}/g,' ').replace(/;.*$/gm,' ')
-    .replace(/\$\d+/g,' ').replace(/\d+\.(\.\.)?/g,' ').replace(/1-0|0-1|1\/2-1\/2|\*/g,' ').replace(/[!?]+/g,'')
+const pre=(x,y)=>x.length<=y.length&&x.every((m,i)=>y[i]===m);
+function addNote(notes,path,raw){
+  const a=[],q=[];
+  let t=raw.replace(/\[%cal ([^\]]*)\]/g,(_,x)=>{x.split(',').forEach(v=>{v=v.trim();if(/^[GRYB][a-h][1-8][a-h][1-8]$/.test(v))a.push({f:v.slice(1,3),t:v.slice(3,5),c:v[0]})});return ' '})
+    .replace(/\[%csl ([^\]]*)\]/g,(_,x)=>{x.split(',').forEach(v=>{v=v.trim();if(/^[GRYB][a-h][1-8]$/.test(v))q.push({q:v.slice(1,3),c:v[0]})});return ' '})
+    .replace(/\[%[^\]]*\]/g,' ').replace(/\[#\]/g,' ').replace(/\s+/g,' ').trim();
+  if(/Dear Champions|https?:/i.test(t))t='';
+  if(!t&&!a.length&&!q.length)return;
+  const n=notes[path]||(notes[path]={});
+  if(t)n.t=n.t?n.t+' '+t:t;
+  if(a.length)n.a=(n.a||[]).concat(a);
+  if(q.length)n.q=(n.q||[]).concat(q);
+  if(t&&/\badd\b/i.test(t)&&/(file|loved|here)/i.test(t))n.k='todo';   // Hausaufgabe, kein Hinweis
+}
+function linesOf(chunk,notes){
+  const cm=[];
+  const s=chunk.replace(/^\s*\[.*\]\s*$/gm,' ').replace(/\{([^}]*)\}/g,(_,t)=>{cm.push(t);return ' {c'+(cm.length-1)+'} '})
+    .replace(/;.*$/gm,' ').replace(/\$\d+/g,' ').replace(/\d+\.(\.\.)?/g,' ').replace(/1-0|0-1|1\/2-1\/2|\*/g,' ').replace(/[!?]+/g,'')
     .replace(/\(/g,' ( ').replace(/\)/g,' ) ');
   const build=mv=>{const g=new Chess();mv.forEach(x=>g.move(x));return g};
-  let cur={g:new Chess(),mv:[],stop:false,dead:false};
+  let cur={g:new Chess(),mv:[],stop:false,dead:false},open=false;
   const stack=[],out=[];
   for(const t of s.split(/\s+/).filter(Boolean)){
-    if(t==='('){                                   // Variante: Alternative zum letzten Zug
-      stack.push(cur);
+    const mc=t.match(/^\{c(\d+)\}$/);
+    if(mc){if(notes&&!open&&!cur.dead&&!cur.stop&&cur.mv.length)addNote(notes,cur.mv.join(' '),cm[+mc[1]]);continue}
+    if(t==='('){
+      stack.push(cur);open=true;
       if(cur.dead||cur.stop||!cur.mv.length)cur={g:null,mv:[],stop:true,dead:true};
       else{const pre=cur.mv.slice(0,-1);cur={g:build(pre),mv:pre,stop:false,dead:false}}
     }else if(t===')'){
       if(!cur.dead&&cur.mv.length)out.push(cur.mv);
-      cur=stack.pop()||cur;
+      cur=stack.pop()||cur;open=false;
     }else if(!cur.dead&&!cur.stop){
+      open=false;
       const m=cur.g.move(t,{sloppy:true});
       if(m)cur.mv.push(m.san);else cur.stop=true;
     }
@@ -392,18 +465,97 @@ function linesOf(chunk){
   if(!cur.dead&&cur.mv.length)out.push(cur.mv);
   return out;
 }
-function importPGN(text){
-  const o=op();
-  if(!o)return say('Lege zuerst eine Eröffnung an und wähle sie aus.','bad');
-  const txt=typeof text==='string'?text:$('#pg').value,mx=+$('#mx').value||16;
-  const all=[];
-  txt.split(/(?=^\[Event )/m).forEach(ch=>linesOf(ch).forEach(l=>all.push(l.slice(0,mx))));
-  const pre=(x,y)=>x.length<=y.length&&x.every((m,i)=>y[i]===m);
-  const fresh=all.filter((l,i)=>l.length&&!all.some((k,j)=>j!==i&&pre(l,k)&&(k.length>l.length||j<i))&&!o.lines.some(x=>pre(l,x.moves)));
-  fresh.forEach(l=>o.lines.push({moves:l}));
-  const n=fresh.length;
-  store();ui();
-  say(n?n+' Linie(n) importiert ✓':'Keine neuen Linien gefunden. Prüfe das PGN.',n?'good':'bad');
+function chTitle(ch,i){
+  const g=k=>{const m=ch.match(new RegExp('^\\[\\s*'+k+' "([^"]*)"\\]','m'));return m&&m[1]!=='?'?m[1].trim():''};
+  let e=g('Event');if(e.includes(':'))e=e.split(':').pop().trim();
+  return (g('ChapterName')||g('White')||e||'Kapitel '+(i+1)).replace(/^\d+\.\s*/,'');
+}
+function detectColor(parsed){            // Du spielst die Seite mit den weniger vielen Verzweigungen
+  let w=0,b=0;
+  parsed.forEach(p=>{(function walk(n,d){const k=Object.keys(n);if(k.length>1){if(d%2===0)w++;else b++}k.forEach(x=>walk(n[x],d+1))})(mkTrie(p.lines.map(m=>({moves:m}))),0)});
+  return w<b?'w':b<w?'b':null;
+}
+function conflictOf(o,l){                // gleiche Stellung, aber du spielst anders (oder die alte Linie wurde verlängert)
+  let best=null;
+  o.lines.forEach(e=>{
+    const E=e.moves;let k=0;
+    while(k<E.length&&k<l.length&&E[k]===l[k])k++;
+    let kind=null;
+    if(k===E.length&&E.length<l.length)kind='ext';
+    else if(k>=2&&k<E.length&&k<l.length&&(o.color==='w'?k%2===0:k%2===1))kind='alt';
+    if(kind&&(!best||k>best.d))best={e,d:k,kind};
+  });
+  return best;
+}
+function importPGN(text,fname){
+  const txt=typeof text==='string'?text:$('#pg').value,mx=+$('#mx').value||999;
+  const parsed=[];
+  txt.split(/(?=^\[Event )/m).forEach((ch,i)=>{
+    const notes={},lines=linesOf(ch,notes).map(l=>l.slice(0,mx));
+    if(lines.length)parsed.push({title:chTitle(ch,i),lines,notes});
+  });
+  if(!parsed.length)return say('Keine Linien gefunden. Prüfe das PGN.','bad');
+  const plan=[],seen={};
+  if(parsed.length===1){
+    const o=op();
+    if(!o)return say('Lege zuerst eine Eröffnung an und wähle sie aus.','bad');
+    plan.push({o,lines:parsed[0].lines,notes:parsed[0].notes});
+  }else{
+    const color=detectColor(parsed)||(op()?op().color:'w');
+    const g=fname?fname.replace(/\.[^.]*$/,'').replace(/_/g,' ').trim():(op()?(grp(op())||op().name):'Import');
+    parsed.forEach(p=>{
+      const name=g+' / '+p.title;
+      const o=seen[name]||(seen[name]=S.openings.find(x=>x.name===name)||{id:'o'+Date.now()+Math.random().toString(36).slice(2,6),name,color,lines:[],notes:{}});
+      plan.push({o,lines:p.lines,notes:p.notes});
+    });
+  }
+  const pend=[],confl=[];
+  plan.forEach(pl=>{
+    pl.lines.filter((l,i,all)=>!all.some((k,j)=>j!==i&&pre(l,k)&&(k.length>l.length||j<i))).forEach(l=>{
+      if(pl.o.lines.some(x=>pre(l,x.moves)))return;
+      const c=conflictOf(pl.o,l);
+      if(c)confl.push({o:pl.o,old:c,line:l,pick:'new'});else pend.push({o:pl.o,line:l});
+    });
+  });
+  RV={pend,confl,plan,keep:false};
+  if(confl.length)rvOpen();else commit();
+}
+function commit(){
+  const R=RV;RV=null;$('#rv').hidden=true;
+  R.plan.forEach(pl=>{if(!S.openings.includes(pl.o))S.openings.push(pl.o);pl.o.notes=Object.assign(pl.o.notes||{},pl.notes)});
+  let add=0,rep=0,skip=0;
+  R.pend.forEach(p=>{p.o.lines.push({moves:p.line});add++});
+  R.confl.forEach(c=>{
+    if(c.pick==='old'){skip++;return}
+    if(c.pick==='new'){const i=c.o.lines.indexOf(c.old.e);if(i>=0){c.o.lines.splice(i,1);rep++}}
+    c.o.lines.push({moves:c.line});add++;
+  });
+  if(R.plan.length>1)S.sel=R.plan[0].o.id;
+  editIdx=null;store();
+  if(!R.keep)resetBoard();
+  ui();
+  const parts=[];
+  if(add)parts.push(add+' Linie(n) gespeichert');
+  if(rep)parts.push(rep+' alte ersetzt');
+  if(skip)parts.push(skip+' alte behalten');
+  say((parts.length?parts.join(', '):'Keine neuen Linien (Notizen wurden aktualisiert)')+(R.plan.length>1?' · '+R.plan.length+' Varianten':'')+'.',add||rep?'good':'');
+}
+const fmtD=(m,d)=>m.map((x,i)=>{const n=i%2?'':(i/2+1)+'.';return i<d?'<span class="mut">'+n+esc(x)+'</span>':'<b>'+n+esc(x)+'</b>'}).join(' ');
+function rvOpen(){
+  const c=RV.confl,lab={old:'Alt behalten',new:'Neu behalten',both:'Beide'};
+  $('#rv').innerHTML='<div class="in"><h1>Konflikte prüfen</h1><p class="mut">'+c.length+' Linie(n) weichen von gespeicherten ab. Wähle pro Eintrag, was du behalten möchtest. Fett = ab hier unterscheiden sich die Linien.</p>'+
+    c.map((x,i)=>'<div class="cf"><div class="mut">'+esc(x.o.name)+' · '+(x.old.kind==='ext'?'neue Linie ist länger':'andere Antwort an derselben Stelle')+'</div><div class="cl">Alt: '+fmtD(x.old.e.moves,x.old.d)+'</div><div class="cl">Neu: '+fmtD(x.line,x.old.d)+'</div><div class="row">'+['old','new','both'].map(p=>'<button data-i="'+i+'" data-p="'+p+'" class="'+(x.pick===p?'pri':'')+'" onclick="rvPick('+i+',\''+p+'\')">'+lab[p]+'</button>').join('')+'</div></div>').join('')+
+    '</div><div class="bar"><button onclick="rvAll(\'old\')">Alle alt</button><button onclick="rvAll(\'new\')">Alle neu</button><button onclick="rvCancel()">Abbrechen</button><button class="pri" onclick="commit()">Übernehmen</button></div>';
+  $('#rv').hidden=false;
+}
+function rvPick(i,p){RV.confl[i].pick=p;document.querySelectorAll('#rv [data-i="'+i+'"]').forEach(b=>{b.className=b.dataset.p===p?'pri':''})}
+function rvAll(p){RV.confl.forEach(c=>{c.pick=p});const y=$('#rv').scrollTop;rvOpen();$('#rv').scrollTop=y}
+function rvCancel(){RV=null;$('#rv').hidden=true;say('Abgebrochen. Es wurde nichts geändert.')}
+function endNote(o,x){                   // Linie endet mit einem Gegnerzug: deine Antwort fehlt
+  const L=x.moves;
+  if(!(o.color==='w'?L.length%2===0:L.length%2===1))return '';
+  const n=o.notes&&o.notes[L.join(' ')];
+  return '<br><small class="mut">⚠ Kein Ende: Antwort fehlt'+(n&&n.t?' · '+esc(n.t):'')+'</small>';
 }
 async function importLichess(){
   const m=$('#lu').value.match(/lichess\.org\/study\/([A-Za-z0-9]{8})/);
@@ -422,7 +574,7 @@ function readFile(inp){
     if(/\.json$/i.test(f.name)){
       try{const d=JSON.parse(r.result);if(!Array.isArray(d.openings))throw 0;S=d;store();resetBoard();ui();say('Backup wiederhergestellt ✓','good')}
       catch(e){say('Diese Backup-Datei ist ungültig.','bad')}
-    }else importPGN(r.result);
+    }else importPGN(r.result,f.name);
     inp.value='';
   };
   r.readAsText(f);
@@ -440,17 +592,17 @@ function nodeAt(pre){let n=T.tr[T.color];for(const x of pre){if(!n)return null;n
 const tkey=(c,L,i,m)=>c+':'+L.slice(0,i).join(' ')+'|'+m;
 function startTrain(){
   const v=String(S.sel),os=v.startsWith('g:')?S.openings.filter(o=>grp(o)===v.slice(2)):(op()?[op()]:[]);
-  const lines=os.flatMap(o=>o.lines.map(l=>({moves:l.moves,color:o.color})));
+  const lines=os.flatMap(o=>o.lines.map(l=>({moves:l.moves,color:o.color,notes:o.notes||{}})));
   if(!lines.length)return say('Speichere zuerst mindestens eine Linie.','bad');
   T={color:lines[0].color,queue:shuffle(lines.slice()),all:lines,conf:new Set(),cur:null,fails:0,total:lines.length,ply:0,tries:0,hints:0,bad:false,live:false,
      tr:{w:mkTrie(lines.filter(l=>l.color==='w')),b:mkTrie(lines.filter(l=>l.color==='b'))}};
   nextLine();
 }
 function nextLine(){
-  clearTimeout(timer);
+  clearTimeout(timer);tview=[];
   if(!T.queue.length)return finish();
   T.cur=T.queue.shift();T.color=T.cur.color;T.ply=0;T.bad=false;T.tries=0;T.hints=0;T.live=false;
-  G.reset();selSq=null;flip=T.color==='b';drawBoard();ui();say('');
+  G.reset();selSq=null;arrows=null;flip=T.color==='b';drawBoard();ui();say('');
   adv();
 }
 /* spielt Züge automatisch (schnell = Vorspann), bis du bei einem noch nicht bestätigten Zug dran bist */
@@ -459,7 +611,7 @@ function adv(){
   if(T.ply>=L.length)return endWalk();
   if(G.turn()===T.color&&!T.conf.has(tkey(T.color,L,T.ply,L[T.ply]))){lock=false;return}
   lock=true;
-  timer=setTimeout(()=>{snd(G.move(L[T.ply]));T.ply++;drawBoard();adv()},T.live?450:240);
+  timer=setTimeout(()=>{snd(G.move(L[T.ply]));T.ply++;arrows=null;drawBoard();adv()},T.live?450:240);
 }
 function endWalk(){
   lock=true;
@@ -485,7 +637,10 @@ function good(m,msg){
   const L=T.cur.moves;
   if(!T.tries&&!T.hints)T.conf.add(tkey(T.color,L,T.ply,m.san));
   snd(G.move({from:m.from,to:m.to,promotion:'q'}));
-  T.ply++;T.tries=0;T.hints=0;T.live=true;selSq=null;drawBoard();say(msg||'',msg?'good':'');
+  T.ply++;T.tries=0;T.hints=0;T.live=true;selSq=null;
+  const n=T.cur.notes&&T.cur.notes[L.slice(0,T.ply).join(' ')],nt=n&&n.k!=='todo';
+  arrows=nt&&(n.a||n.q)?{a:n.a||[],q:n.q||[]}:null;
+  drawBoard();say((msg||'')+(nt&&n.t?(msg?' ':'')+esc(n.t):''),msg?'good':'');
   adv();
 }
 function wrong(){
@@ -493,15 +648,18 @@ function wrong(){
   if(T.tries<3){drawBoard();return say('✗ Das ist nicht dein Zug. Versuch es nochmal ('+T.tries+'/3).','bad')}
   const e=T.cur.moves[T.ply],m=G.moves({verbose:true}).find(x=>x.san===e);
   lock=true;drawBoard(m?[m.from,m.to]:[]);say('Der Zug ist <b>'+esc(e)+'</b>.','bad');
-  timer=setTimeout(()=>{snd(G.move(e));T.ply++;T.tries=0;T.hints=0;T.live=true;drawBoard();adv()},1800);
+  timer=setTimeout(()=>{snd(G.move(e));T.ply++;T.tries=0;T.hints=0;T.live=true;arrows=null;drawBoard();adv()},1800);
 }
 function hint(){
-  if(mode!=='train'||!T||!T.cur||lock)return;
-  const e=T.cur.moves[T.ply],m=G.moves({verbose:true}).find(x=>x.san===e);
-  if(!m)return;
+  if(mode!=='train'||!T||!T.cur||lock||tview.length)return;
+  const L=T.cur.moves,e=L[T.ply],m=G.moves({verbose:true}).find(x=>x.san===e);
+  const n=T.cur.notes&&T.cur.notes[L.slice(0,T.ply).join(' ')],hn=n&&n.k!=='todo'&&(n.t||(n.a&&n.a.length)||(n.q&&n.q.length));
   T.hints++;T.bad=true;
-  drawBoard(T.hints>1?[m.from,m.to]:[m.from]);
-  say(T.hints>1?'Hinweis: <b>'+esc(e)+'</b>':'Hinweis: Bewege die markierte Figur.');
+  if(hn&&T.hints===1){arrows={a:n.a||[],q:n.q||[]};drawBoard();return say(n.t?'💡 '+esc(n.t):'💡 Achte auf die Markierungen.')}
+  const k=hn?T.hints-1:T.hints;
+  if(!m)return;
+  drawBoard(k>1?[m.from,m.to]:[m.from]);
+  say(k>1?'Hinweis: <b>'+esc(e)+'</b>':'Hinweis: Bewege die markierte Figur.');
 }
 function finish(){
   T.cur=null;lock=false;ui();
@@ -511,7 +669,7 @@ function finish(){
 /* ---------- Oberfläche ---------- */
 function setMode(m){
   if(m==='build'&&String(S.sel).startsWith('g:')){const f=op();S.sel=f?f.id:null}
-  mode=m;clearTimeout(timer);lock=false;T=null;delArm=false;
+  mode=m;tview=[];clearTimeout(timer);lock=false;T=null;delArm=false;
   $('#main').dataset.mode=m;$('#imp').hidden=m!=='build';$('#ev').style.visibility=m==='build'?'visible':'hidden';
   resetBoard();ui();
   if(m==='train')say(op()?'':'Lege zuerst im Bereich „Aufbauen“ eine Eröffnung an.');
@@ -539,7 +697,7 @@ function ui(){
   if(mode==='build'){
     c=nw+'<button class="ib" onclick="flip=!flip;drawBoard();evDraw()" aria-label="Brett drehen">'+IC.flip+'</button><button class="ib" onclick="resetBoard();ui()" aria-label="Zurücksetzen">'+IC.reset+'</button><button class="ib" onclick="stepBack()" aria-label="Zug zurück">'+IC.back+'</button><button class="ib" onclick="stepFwd()" aria-label="Zug vor">'+IC.fwd+'</button><button class="pri ib" onclick="saveLine()" aria-label="Linie speichern">'+IC.save+'</button>'+(editIdx!==null?'<button class="ib" onclick="replaceLine()" aria-label="Gespeicherte Linie ersetzen">'+IC.swap+'</button>':'')+'</div>';
     if(o)l='<div class="row" style="flex-wrap:nowrap;align-items:center"><span class="mut" style="flex:1">'+o.lines.length+' Linien</span><button class="ib" style="flex:0 0 44px;min-height:36px" onclick="copyAll()" aria-label="Alle Linien kopieren">'+IC.copy+'</button><button class="ib" style="flex:0 0 auto;min-height:36px;padding:0 10px;gap:6px" onclick="pasteLines()" aria-label="Kopierte Linien einfügen">'+IC.paste+'<span>'+clip.length+'</span></button></div>'+
-      o.lines.map((x,i)=>'<div class="ln'+(i===editIdx?' ed':'')+'"><span onclick="loadLine('+i+')">'+esc(fmt(x.moves))+'</span><button class="ib'+(clip.some(c=>same(c,x.moves))?' on':'')+'" style="min-height:36px;width:40px" onclick="copyLine('+i+')" aria-label="Linie kopieren">'+IC.copy+'</button><button class="ib" style="min-height:36px;width:40px" onclick="delLine('+i+')" aria-label="Linie löschen">'+IC.trash+'</button></div>').join('');
+      o.lines.map((x,i)=>'<div class="ln'+(i===editIdx?' ed':'')+'"><span onclick="loadLine('+i+')">'+esc(fmt(x.moves))+endNote(o,x)+'</span><button class="ib'+(clip.some(c=>same(c,x.moves))?' on':'')+'" style="min-height:36px;width:40px" onclick="copyLine('+i+')" aria-label="Linie kopieren">'+IC.copy+'</button><button class="ib" style="min-height:36px;width:40px" onclick="delLine('+i+')" aria-label="Linie löschen">'+IC.trash+'</button></div>').join('');
     else l='<p class="mut">Name eingeben, Farbe wählen, dann + tippen. Mit „Gruppe / Variante“ ordnest du Eröffnungen in Gruppen.</p>';
   }else{
     c=o?nw+'<div class="ib" style="flex:0 0 48px">'+dot(o.color)+'</div><select onchange="pickOpening(this.value)" aria-label="Eröffnung">'+opts()+'</select><button class="pri ib" style="flex:0 0 56px" onclick="startTrain()" aria-label="Start">'+(T?IC.reset:IC.play)+'</button>'+(T&&T.cur?'<button class="ib" style="flex:0 0 48px" onclick="hint()" aria-label="Hinweis">'+IC.bulb+'</button>':'')+'</div>':'';
@@ -549,7 +707,8 @@ function ui(){
 }
 
 document.addEventListener('keydown',e=>{
-  if(mode!=='build'||$('#main').hidden||e.ctrlKey||e.metaKey||e.altKey)return;
+  if($('#main').hidden||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(mode==='train'&&(!T||!T.cur||lock))return;
   if(/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))return;
   const f={ArrowLeft:stepBack,ArrowRight:stepFwd,ArrowDown:stepStart,ArrowUp:stepEnd}[e.key];
   if(f){e.preventDefault();f()}
@@ -557,5 +716,6 @@ document.addEventListener('keydown',e=>{
 const cur=ls.get('ot2:cur');
 if(cur&&U()[cur])login(cur);else $('#auth').hidden=false;
 </script>
+<div id="rv" hidden></div>
 </body>
 </html>
