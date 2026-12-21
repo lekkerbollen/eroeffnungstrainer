@@ -74,6 +74,7 @@ details{margin:10px 0;padding:10px;border:1px solid var(--bd);border-radius:10px
 #rv .cf{border:1px solid var(--bd);border-radius:12px;padding:10px;margin:10px 0;background:var(--card)}
 #rv .cl{font-size:14px;margin:6px 0;word-break:break-word}
 #rv .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--bd);display:flex;gap:6px;justify-content:center}
+.ln.m{border-color:var(--acc)}.ln.dup{border-color:var(--bad)}
 </style>
 </head>
 <body>
@@ -378,8 +379,31 @@ function evDraw(txt){
 function buildMsg(){
   const h=G.history(),o=op(),n=o&&o.notes&&o.notes[h.join(' ')];
   arrows=n&&(n.a||n.q)?{a:n.a||[],q:n.q||[]}:null;
-  say((h.length?esc(fmt(h)):'Spiele Züge für beide Seiten und speichere die Linie.')+(n&&n.t?'<br><i>'+esc(n.t)+'</i>':''));
+  const dup=o&&h.length&&o.lines.some((x,i)=>i!==editIdx&&x.moves.length===h.length&&pre(h,x.moves));
+  const same=o&&h.length?o.lines.filter((x,i)=>i!==editIdx&&pre(h,x.moves)).length:0;
+  say((h.length?esc(fmt(h)):'Spiele Züge für beide Seiten und speichere die Linie.')+
+    (editIdx!==null?'<br><small>✎ Du bearbeitest Linie '+(editIdx+1)+'. ⇄ ersetzt sie, das Lesezeichen speichert eine neue.</small>':'')+
+    (dup?'<br><small>⚠ Diese Linie ist schon gespeichert.</small>':same?'<br><small>'+same+' gespeicherte Linie(n) beginnen gleich.</small>':'')+
+    (n&&n.t?'<br><i>'+esc(n.t)+'</i>':''));
+  if(o&&mode==='build')$('#lines').innerHTML=linesHtml(o);
   drawBoard();evalPos();
+}
+function lineKind(x,h,i){                // Beziehung einer gespeicherten Linie zur aktuellen Stellung
+  if(!h.length)return '';
+  const L=x.moves;
+  if(L.length===h.length&&pre(h,L))return i===editIdx?'':'same';
+  if(L.length>h.length&&pre(h,L))return 'cont';
+  if(L.length<h.length&&pre(L,h))return 'base';
+  return '';
+}
+function linesHtml(o){
+  const h=mode==='build'?G.history():[];
+  const rows=o.lines.map((x,i)=>({x,i,k:lineKind(x,h,i)}));
+  const nc=rows.filter(r=>r.k==='cont'||r.k==='same').length;
+  rows.sort((a,b)=>(a.k?0:1)-(b.k?0:1));
+  const tag={same:'✓ identisch, schon gespeichert',cont:'beginnt gleich',base:'wird von deiner Linie verlängert'};
+  return '<div class="row" style="flex-wrap:nowrap;align-items:center"><span class="mut" style="flex:1">'+o.lines.length+' Linien'+(nc?' · '+nc+' beginnen gleich':'')+'</span><button class="ib" style="flex:0 0 44px;min-height:36px" onclick="copyAll()" aria-label="Alle Linien kopieren">'+IC.copy+'</button><button class="ib" style="flex:0 0 auto;min-height:36px;padding:0 10px;gap:6px" onclick="pasteLines()" aria-label="Kopierte Linien einfügen">'+IC.paste+'<span>'+clip.length+'</span></button></div>'+
+    rows.map(({x,i,k})=>'<div class="ln'+(i===editIdx?' ed':'')+(k==='same'?' dup':k?' m':'')+'"><span onclick="loadLine('+i+')">'+(k==='cont'?fmtD(x.moves,h.length):esc(fmt(x.moves)))+endNote(o,x)+(k?'<br><small class="mut">'+tag[k]+'</small>':'')+'</span><button class="ib'+(clip.some(c=>same(c,x.moves))?' on':'')+'" style="min-height:36px;width:40px" onclick="copyLine('+i+')" aria-label="Linie kopieren">'+IC.copy+'</button><button class="ib" style="min-height:36px;width:40px" onclick="loadLine('+i+')" aria-label="Linie bearbeiten">'+IC.edit+'</button><button class="ib" style="min-height:36px;width:40px" onclick="delLine('+i+')" aria-label="Linie löschen">'+IC.trash+'</button></div>').join('');
 }
 function saveLine(){
   const o=op(),h=G.history();
@@ -696,8 +720,7 @@ function ui(){
   let c='',l='';
   if(mode==='build'){
     c=nw+'<button class="ib" onclick="flip=!flip;drawBoard();evDraw()" aria-label="Brett drehen">'+IC.flip+'</button><button class="ib" onclick="resetBoard();ui()" aria-label="Zurücksetzen">'+IC.reset+'</button><button class="ib" onclick="stepBack()" aria-label="Zug zurück">'+IC.back+'</button><button class="ib" onclick="stepFwd()" aria-label="Zug vor">'+IC.fwd+'</button><button class="pri ib" onclick="saveLine()" aria-label="Linie speichern">'+IC.save+'</button>'+(editIdx!==null?'<button class="ib" onclick="replaceLine()" aria-label="Gespeicherte Linie ersetzen">'+IC.swap+'</button>':'')+'</div>';
-    if(o)l='<div class="row" style="flex-wrap:nowrap;align-items:center"><span class="mut" style="flex:1">'+o.lines.length+' Linien</span><button class="ib" style="flex:0 0 44px;min-height:36px" onclick="copyAll()" aria-label="Alle Linien kopieren">'+IC.copy+'</button><button class="ib" style="flex:0 0 auto;min-height:36px;padding:0 10px;gap:6px" onclick="pasteLines()" aria-label="Kopierte Linien einfügen">'+IC.paste+'<span>'+clip.length+'</span></button></div>'+
-      o.lines.map((x,i)=>'<div class="ln'+(i===editIdx?' ed':'')+'"><span onclick="loadLine('+i+')">'+esc(fmt(x.moves))+endNote(o,x)+'</span><button class="ib'+(clip.some(c=>same(c,x.moves))?' on':'')+'" style="min-height:36px;width:40px" onclick="copyLine('+i+')" aria-label="Linie kopieren">'+IC.copy+'</button><button class="ib" style="min-height:36px;width:40px" onclick="delLine('+i+')" aria-label="Linie löschen">'+IC.trash+'</button></div>').join('');
+    if(o)l=linesHtml(o);
     else l='<p class="mut">Name eingeben, Farbe wählen, dann + tippen. Mit „Gruppe / Variante“ ordnest du Eröffnungen in Gruppen.</p>';
   }else{
     c=o?nw+'<div class="ib" style="flex:0 0 48px">'+dot(o.color)+'</div><select onchange="pickOpening(this.value)" aria-label="Eröffnung">'+opts()+'</select><button class="pri ib" style="flex:0 0 56px" onclick="startTrain()" aria-label="Start">'+(T?IC.reset:IC.play)+'</button>'+(T&&T.cur?'<button class="ib" style="flex:0 0 48px" onclick="hint()" aria-label="Hinweis">'+IC.bulb+'</button>':'')+'</div>':'';
