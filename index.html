@@ -201,7 +201,7 @@ function snd(m){
 }
 /* ---------- Brett ---------- */
 const G=new Chess();
-let mode='build',flip=false,selSq=null,T=null,lock=false,delArm=false,timer=null,redo=[],nc='w',clip=[],editIdx=null,tview=[],arrows=null,RV=null;
+let mode='build',flip=false,selSq=null,T=null,lock=false,delArm=false,timer=null,redo=[],nc='w',clip=[],editIdx=null,tview=[],arrows=null,RV=null,pfx=null,pfxUndo=null;
 const grp=o=>{const i=o.name.indexOf(' / ');return i>0?o.name.slice(0,i).trim():''};
 const sub=o=>{const i=o.name.indexOf(' / ');return i>0?o.name.slice(i+3).trim():o.name};
 const op=()=>{const v=String(S.sel);return v.startsWith('g:')?S.openings.find(o=>grp(o)===v.slice(2)):S.openings.find(o=>o.id===S.sel)};
@@ -383,10 +383,43 @@ function buildMsg(){
   const same=o&&h.length?o.lines.filter((x,i)=>i!==editIdx&&pre(h,x.moves)).length:0;
   say((h.length?esc(fmt(h)):'Spiele Züge für beide Seiten und speichere die Linie.')+
     (editIdx!==null?'<br><small>✎ Du bearbeitest Linie '+(editIdx+1)+'. ⇄ ersetzt sie, das Lesezeichen speichert eine neue.</small>':'')+
+    (pfx?pfxBanner(o,h):'')+
     (dup?'<br><small>⚠ Diese Linie ist schon gespeichert.</small>':same?'<br><small>'+same+' gespeicherte Linie(n) beginnen gleich.</small>':'')+
     (n&&n.t?'<br><i>'+esc(n.t)+'</i>':''));
   if(o&&mode==='build')$('#lines').innerHTML=linesHtml(o);
   drawBoard();evalPos();
+}
+const pfxBanner=(o,h)=>'<br><small>✎ <b>Anfang ändern.</b> Alt: '+esc(fmt(pfx.old))+' ('+o.lines.filter(x=>pre(pfx.old,x.moves)).length+' Linien) · Neu: '+(h.length?esc(fmt(h)):'–')+'<br>Ändere den Anfang jetzt auf dem Brett (Pfeil zurück, neue Züge spielen) und bestätige unten.</small>';
+function startPfx(){
+  const o=op(),h=G.history();
+  if(!o||!h.length)return say('Spiele oder lade zuerst den Anfang, den du ändern willst.','bad');
+  if(!o.lines.some(x=>pre(h,x.moves)))return say('Keine gespeicherte Linie beginnt mit diesen Zügen.','bad');
+  pfx={old:h.slice()};editIdx=null;ui();buildMsg();
+}
+function cancelPfx(){pfx=null;ui();buildMsg()}
+function renorm(nm){const g=new Chess(),out=[];for(const m of nm){const r=g.move(m,{sloppy:true});if(!r)return null;out.push(r.san)}return out}
+function applyPfx(all){
+  const Pn=G.history(),Po=pfx.old,o=op();
+  if(same(Pn,Po)){cancelPfx();return say('Der Anfang ist unverändert.','bad')}
+  const g=grp(o),targets=all&&g?S.openings.filter(x=>grp(x)===g&&x.color===o.color):[o];
+  const backup=JSON.stringify(S.openings);
+  let ch=0,bad=0;
+  targets.forEach(t=>{
+    const out=t.lines.map(x=>{
+      if(!pre(Po,x.moves))return x;
+      const nm=renorm(Pn.concat(x.moves.slice(Po.length)));
+      if(!nm){bad++;return x}
+      ch++;return {moves:nm};
+    });
+    t.lines=out.filter((x,i)=>out.findIndex(y=>same(y.moves,x.moves))===i);
+    if(t.notes){const nn={};Object.keys(t.notes).forEach(k=>{const tk=k?k.split(' '):[];nn[tk.length>=Po.length&&pre(Po,tk)?Pn.concat(tk.slice(Po.length)).join(' '):k]=t.notes[k]});t.notes=nn}
+  });
+  pfxUndo=backup;pfx=null;editIdx=null;store();ui();buildMsg();
+  say(ch+' Linie(n) geändert'+(bad?', '+bad+' passten nach dem neuen Anfang nicht mehr und blieben unverändert':'')+'. <button onclick="undoPfx()">Rückgängig</button>',ch?'good':'bad');
+}
+function undoPfx(){
+  if(!pfxUndo)return;
+  S.openings=JSON.parse(pfxUndo);pfxUndo=null;store();resetBoard();ui();say('Änderung rückgängig gemacht.','good');
 }
 function lineKind(x,h,i){                // Beziehung einer gespeicherten Linie zur aktuellen Stellung
   if(!h.length)return '';
@@ -397,12 +430,12 @@ function lineKind(x,h,i){                // Beziehung einer gespeicherten Linie 
   return '';
 }
 function linesHtml(o){
-  const h=mode==='build'?G.history():[];
+  const h=pfx?pfx.old:(mode==='build'?G.history():[]);
   const rows=o.lines.map((x,i)=>({x,i,k:lineKind(x,h,i)}));
   const nc=rows.filter(r=>r.k==='cont'||r.k==='same').length;
   rows.sort((a,b)=>(a.k?0:1)-(b.k?0:1));
   const tag={same:'✓ identisch, schon gespeichert',cont:'beginnt gleich',base:'wird von deiner Linie verlängert'};
-  return '<div class="row" style="flex-wrap:nowrap;align-items:center"><span class="mut" style="flex:1">'+o.lines.length+' Linien'+(nc?' · '+nc+' beginnen gleich':'')+'</span><button class="ib" style="flex:0 0 44px;min-height:36px" onclick="copyAll()" aria-label="Alle Linien kopieren">'+IC.copy+'</button><button class="ib" style="flex:0 0 auto;min-height:36px;padding:0 10px;gap:6px" onclick="pasteLines()" aria-label="Kopierte Linien einfügen">'+IC.paste+'<span>'+clip.length+'</span></button></div>'+
+  return '<div class="row" style="flex-wrap:wrap;align-items:center"><span class="mut" style="flex:1">'+o.lines.length+' Linien'+(nc?' · '+nc+' beginnen gleich':'')+'</span>'+(!pfx&&h.length?'<button style="flex:0 0 auto;min-height:36px;padding:0 10px;font-size:13px" onclick="startPfx()">Anfang ändern</button>':'')+'<button class="ib" style="flex:0 0 44px;min-height:36px" onclick="copyAll()" aria-label="Alle Linien kopieren">'+IC.copy+'</button><button class="ib" style="flex:0 0 auto;min-height:36px;padding:0 10px;gap:6px" onclick="pasteLines()" aria-label="Kopierte Linien einfügen">'+IC.paste+'<span>'+clip.length+'</span></button></div>'+
     rows.map(({x,i,k})=>'<div class="ln'+(i===editIdx?' ed':'')+(k==='same'?' dup':k?' m':'')+'"><span onclick="loadLine('+i+')">'+(k==='cont'?fmtD(x.moves,h.length):esc(fmt(x.moves)))+endNote(o,x)+(k?'<br><small class="mut">'+tag[k]+'</small>':'')+'</span><button class="ib'+(clip.some(c=>same(c,x.moves))?' on':'')+'" style="min-height:36px;width:40px" onclick="copyLine('+i+')" aria-label="Linie kopieren">'+IC.copy+'</button><button class="ib" style="min-height:36px;width:40px" onclick="loadLine('+i+')" aria-label="Linie bearbeiten">'+IC.edit+'</button><button class="ib" style="min-height:36px;width:40px" onclick="delLine('+i+')" aria-label="Linie löschen">'+IC.trash+'</button></div>').join('');
 }
 function saveLine(){
@@ -440,12 +473,12 @@ function replaceLine(){
   if(!o||editIdx===null||!h.length)return;
   o.lines[editIdx]={moves:h};store();ui();say('Linie ersetzt ✓','good');
 }
-function loadLine(i){editIdx=i;ui();G.reset();redo=[];op().lines[i].moves.forEach(m=>G.move(m));selSq=null;drawBoard();buildMsg()}
+function loadLine(i){if(pfx)return;editIdx=i;ui();G.reset();redo=[];op().lines[i].moves.forEach(m=>G.move(m));selSq=null;drawBoard();buildMsg()}
 function delOpening(){
   if(!delArm){delArm=true;ui();say('Nochmal tippen, um „'+esc(op().name)+'“ zu löschen.','bad');return}
   S.openings=S.openings.filter(o=>o.id!==S.sel);S.sel=S.openings[0]?S.openings[0].id:null;delArm=false;store();resetBoard();ui();
 }
-function resetBoard(){G.reset();redo=[];editIdx=null;selSq=null;flip=op()?op().color==='b':false;drawBoard();if(mode==='build')buildMsg()}
+function resetBoard(){G.reset();redo=[];editIdx=null;pfx=null;selSq=null;flip=op()?op().color==='b':false;drawBoard();if(mode==='build')buildMsg()}
 
 /* ---------- PGN-Import & Backup ---------- */
 const pre=(x,y)=>x.length<=y.length&&x.every((m,i)=>y[i]===m);
@@ -720,6 +753,11 @@ function ui(){
   let c='',l='';
   if(mode==='build'){
     c=nw+'<button class="ib" onclick="flip=!flip;drawBoard();evDraw()" aria-label="Brett drehen">'+IC.flip+'</button><button class="ib" onclick="resetBoard();ui()" aria-label="Zurücksetzen">'+IC.reset+'</button><button class="ib" onclick="stepBack()" aria-label="Zug zurück">'+IC.back+'</button><button class="ib" onclick="stepFwd()" aria-label="Zug vor">'+IC.fwd+'</button><button class="pri ib" onclick="saveLine()" aria-label="Linie speichern">'+IC.save+'</button>'+(editIdx!==null?'<button class="ib" onclick="replaceLine()" aria-label="Gespeicherte Linie ersetzen">'+IC.swap+'</button>':'')+'</div>';
+    if(pfx&&o){
+      const more=S.openings.filter(x=>x.id!==o.id&&grp(x)&&grp(x)===grp(o)&&x.color===o.color&&x.lines.some(l=>pre(pfx.old,l.moves))).length;
+      c=nw+'<button class="ib" onclick="flip=!flip;drawBoard();evDraw()" aria-label="Brett drehen">'+IC.flip+'</button><button class="ib" onclick="stepBack()" aria-label="Zug zurück">'+IC.back+'</button><button class="ib" onclick="stepFwd()" aria-label="Zug vor">'+IC.fwd+'</button></div>'+
+        nw+'<button onclick="cancelPfx()">Abbrechen</button><button class="pri" onclick="applyPfx(false)">Diese Variante</button>'+(more?'<button class="pri" onclick="applyPfx(true)">Ganze Gruppe ('+(more+1)+')</button>':'')+'</div>';
+    }
     if(o)l=linesHtml(o);
     else l='<p class="mut">Name eingeben, Farbe wählen, dann + tippen. Mit „Gruppe / Variante“ ordnest du Eröffnungen in Gruppen.</p>';
   }else{
