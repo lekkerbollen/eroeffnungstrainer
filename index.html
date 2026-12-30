@@ -178,7 +178,8 @@ function logout(){
 const store=()=>{if(user)ls.set('ot2:d:'+user,JSON.stringify(S))};
 
 /* ---------- Ton (WebAudio, selbst erzeugt) ---------- */
-let muted=ls.get('ot2:mute')==='1',AC=null;
+let muted=ls.get('ot2:mute')==='1',AC=null,trainRand=ls.get('ot2:rand')==='1';
+function togRand(){trainRand=!trainRand;ls.set('ot2:rand',trainRand?'1':'0');ui()}
 const drawSnd=()=>{$('#snd').innerHTML=muted?IC.mute:IC.sound};
 function togMute(){muted=!muted;ls.set('ot2:mute',muted?'1':'0');drawSnd()}
 function tone(f,d,t,v,type){
@@ -644,21 +645,34 @@ function exportJSON(){
 
 /* ---------- Trainieren ---------- */
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const cpl=(a,b)=>{let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;return i};
+function dfsOrder(lines){                 // ähnliche Linien nacheinander: gemeinsamer Anfang, dann Variante für Variante
+  const root={c:{},l:[]};
+  lines.forEach(x=>{let n=root;x.moves.forEach(m=>{n=n.c[m]||(n.c[m]={c:{},l:[]})});n.l.push(x)});
+  const cnt=n=>n.n=n.l.length+Object.values(n.c).reduce((a,k)=>a+cnt(k),0);
+  cnt(root);
+  const out=[];
+  (function walk(n){
+    n.l.forEach(x=>out.push(x));
+    Object.values(n.c).map((k,i)=>[k,i]).sort((a,b)=>b[0].n-a[0].n||a[1]-b[1]).forEach(([k])=>walk(k));   // ausführlichste Variante zuerst
+  })(root);
+  return out;
+}
 function mkTrie(arr){const r={};arr.forEach(l=>{let n=r;l.moves.forEach(m=>{n=n[m]=n[m]||{}})});return r}
 function nodeAt(pre){let n=T.tr[T.color];for(const x of pre){if(!n)return null;n=n[x]}return n||null}
 const tkey=(c,L,i,m)=>c+':'+L.slice(0,i).join(' ')+'|'+m;
 function startTrain(){
   const v=String(S.sel),os=v.startsWith('g:')?S.openings.filter(o=>grp(o)===v.slice(2)):(op()?[op()]:[]);
-  const lines=os.flatMap(o=>o.lines.map(l=>({moves:l.moves,color:o.color,notes:o.notes||{}})));
+  const lines=os.flatMap(o=>dfsOrder(o.lines).map(l=>({moves:l.moves,color:o.color,notes:o.notes||{}})));
   if(!lines.length)return say('Speichere zuerst mindestens eine Linie.','bad');
-  T={color:lines[0].color,queue:shuffle(lines.slice()),all:lines,conf:new Set(),cur:null,fails:0,total:lines.length,ply:0,tries:0,hints:0,bad:false,live:false,
+  T={color:lines[0].color,queue:trainRand?shuffle(lines.slice()):lines.slice(),rand:trainRand,dv:0,all:lines,conf:new Set(),cur:null,fails:0,total:lines.length,ply:0,tries:0,hints:0,bad:false,live:false,
      tr:{w:mkTrie(lines.filter(l=>l.color==='w')),b:mkTrie(lines.filter(l=>l.color==='b'))}};
   nextLine();
 }
 function nextLine(){
   clearTimeout(timer);tview=[];
   if(!T.queue.length)return finish();
-  T.cur=T.queue.shift();T.color=T.cur.color;T.ply=0;T.bad=false;T.tries=0;T.hints=0;T.live=false;
+  const pv=T.cur;T.cur=T.queue.shift();T.color=T.cur.color;T.dv=pv&&pv.color===T.cur.color?cpl(pv.moves,T.cur.moves):0;T.ply=0;T.bad=false;T.tries=0;T.hints=0;T.live=false;
   G.reset();selSq=null;arrows=null;flip=T.color==='b';drawBoard();ui();say('');
   adv();
 }
@@ -668,7 +682,9 @@ function adv(){
   if(T.ply>=L.length)return endWalk();
   if(G.turn()===T.color&&!T.conf.has(tkey(T.color,L,T.ply,L[T.ply]))){lock=false;return}
   lock=true;
-  timer=setTimeout(()=>{snd(G.move(L[T.ply]));T.ply++;arrows=null;drawBoard();adv()},T.live?450:240);
+  const slow=T.live||(!T.rand&&T.ply>=T.dv);          // gemeinsamer Anfang schnell, ab der neuen Variante im Spieltempo
+  if(!T.live&&!T.rand&&T.dv>0&&T.ply===T.dv)say('Nächste Variante: '+L[T.ply]);
+  timer=setTimeout(()=>{snd(G.move(L[T.ply]));T.ply++;arrows=null;drawBoard();adv()},slow?450:240);
 }
 function endWalk(){
   lock=true;
@@ -683,7 +699,7 @@ function trainMove(m){
   if(node&&node[m.san]){                       // anderer Zug aus deinem Repertoire
     if(T.conf.has(tkey(T.color,L,T.ply,m.san))){drawBoard();return say('Diesen Zug kennst du schon. Gesucht ist eine andere Variante.','bad')}
     const nm=pre.concat(m.san),has=l=>l.color===T.color&&nm.every((x,i)=>l.moves[i]===x);
-    T.queue.push(T.cur);
+    if(T.rand)T.queue.push(T.cur);else T.queue.unshift(T.cur);
     const qi=T.queue.findIndex(has);
     T.cur=qi>=0?T.queue.splice(qi,1)[0]:T.all.find(has);
     return good(m,'✓ Auch ein Zug aus deinem Repertoire.');
@@ -762,7 +778,7 @@ function ui(){
     else l='<p class="mut">Name eingeben, Farbe wählen, dann + tippen. Mit „Gruppe / Variante“ ordnest du Eröffnungen in Gruppen.</p>';
   }else{
     c=o?nw+'<div class="ib" style="flex:0 0 48px">'+dot(o.color)+'</div><select onchange="pickOpening(this.value)" aria-label="Eröffnung">'+opts()+'</select><button class="pri ib" style="flex:0 0 56px" onclick="startTrain()" aria-label="Start">'+(T?IC.reset:IC.play)+'</button>'+(T&&T.cur?'<button class="ib" style="flex:0 0 48px" onclick="hint()" aria-label="Hinweis">'+IC.bulb+'</button>':'')+'</div>':'';
-    if(T)l='<div class="stat"><span>Übrig: '+(T.queue.length+(T.cur?1:0))+'</span><span>Gelernt: '+(T.total-T.queue.length-(T.cur?1:0))+'/'+T.total+'</span><span>Fehler: '+T.fails+'</span></div>';
+    l=(T?'<div class="stat"><span>Übrig: '+(T.queue.length+(T.cur?1:0))+'</span><span>Gelernt: '+(T.total-T.queue.length-(T.cur?1:0))+'/'+T.total+'</span><span>Fehler: '+T.fails+'</span></div>':'')+'<div class="row"><button onclick="togRand()">Reihenfolge: '+(trainRand?'zufällig':'Variante für Variante')+'</button></div>';
   }
   $('#ctl').innerHTML=c;$('#lines').innerHTML=l;
 }
